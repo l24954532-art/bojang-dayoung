@@ -1,0 +1,376 @@
+/* 보장분석 리포트 — 4쪽 A4 가로 보고서 렌더러
+ * _work/bojang_v2/excel_to_pdf.py (build_html) 를 브라우저용으로 1:1 이식한 것.
+ * 디자인(report.css)과 문구를 그대로 계승한다.
+ */
+window.BJReport = (function () {
+  const D = window.BJ_DATA;
+  const short = D.short;
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmt(n) {
+    if (typeof n === "string") return n;
+    if (n === null || n === undefined || n === "") return "0";
+    const v = Number(n);
+    if (!isFinite(v)) return "0";
+    return Math.round(v).toLocaleString("en-US");
+  }
+
+  const num = (v) => {
+    if (typeof v === "number" && isFinite(v)) return v;
+    if (typeof v === "string" && v.trim() !== "" && isFinite(Number(v))) return Number(v);
+    return 0;
+  };
+
+  const isNum = (v) => typeof v === "number" && isFinite(v);
+
+  /* 승환표처럼 숫자·글자가 섞인 칸: 숫자로 읽히면 자릿수 콤마를 넣는다 */
+  function cell(v) {
+    if (v === "" || v === null || v === undefined) return "–";
+    if (isNum(v)) return fmt(v);
+    const s = String(v).trim();
+    if (/^-?[\d,]+(\.\d+)?$/.test(s)) return fmt(Number(s.replace(/,/g, "")));
+    return esc(s);
+  }
+
+  function badge(b, a) {
+    if (b === null || b === undefined || a === null || a === undefined) {
+      return '<span class="badge zero">–</span>';
+    }
+    const d = a - b;
+    if (Math.abs(d) < 1e-9) return '<span class="badge zero">변동 없음</span>';
+    const cls = d > 0 ? "up" : "down";
+    const arrow = d > 0 ? "▲" : "▼";
+    return '<span class="badge ' + cls + '">' + arrow + " " + fmt(Math.abs(d)) + "</span>";
+  }
+
+  /* ---------------------------------------------------------------- 표 */
+  function picked(rows, groups) {
+    const out = [];
+    groups.forEach(function (g) {
+      const items = rows.filter((r) => r.group === g);
+      const sel = [];
+      items.forEach(function (r) {
+        const b = num(r.before), a = num(r.after);
+        const txt = (r.textB || r.textA || "").trim();
+        if (b || a || txt) sel.push({ r: r, b: b, a: a, txt: txt });
+      });
+      if (!sel.length) return;
+      out.push({ grp: g });
+      sel.forEach((x) => out.push({ row: x.r, b: x.b, a: x.a, txt: x.txt }));
+    });
+    return out;
+  }
+
+  function table(rows, groups, compact) {
+    let html = '<table class="cmp' + (compact ? " compact" : "") + '"><thead><tr>' +
+      '<th class="c-item">담보</th><th class="c-num">Before</th>' +
+      '<th class="c-num">AFTER</th><th class="c-badge">증감</th></tr></thead><tbody>';
+    let pending = [];
+
+    function flush() {
+      if (!pending.length) return;
+      const labels = [], vals = [];
+      let changed = false;
+      pending.forEach(function (p) {
+        labels.push(esc(short(p.row.item)));
+        const bt = (p.row.textB || "–").trim() || "–";
+        const at = (p.row.textA || "–").trim() || "–";
+        if (bt !== at) { changed = true; vals.push(esc(bt) + " → " + esc(at)); }
+        else { vals.push(esc(bt)); }
+      });
+      html += '<tr class="meta"><td class="c-item">' + labels.join(" · ") +
+        '</td><td colspan="3" class="mtxt">' + vals.join(" · ") +
+        (changed ? "" : " (변동 없음)") + "</td></tr>";
+      pending = [];
+    }
+
+    rows.forEach(function (item) {
+      if (item.grp) {
+        flush();
+        html += '<tr class="grp"><td colspan="4">' + esc(item.grp) + "</td></tr>";
+        return;
+      }
+      if (item.txt && !item.b && !item.a) { pending.push(item); return; }
+      flush();
+      html += '<tr><td class="c-item">' + esc(short(item.row.item)) + "</td>" +
+        '<td class="c-num">' + fmt(item.b) + "</td>" +
+        '<td class="c-num strong">' + fmt(item.a) + "</td>" +
+        '<td class="c-badge">' + badge(item.b, item.a) + "</td></tr>";
+    });
+    flush();
+    return html + "</tbody></table>";
+  }
+
+  /* ---------------------------------------------------------------- 페이지 틀 */
+  let CUR_MANAGER = D.MANAGER;
+
+  function page(idx, total, title, subtitle, inner, date, logo, cls) {
+    return '\n<section class="page ' + (cls || "") + '">' +
+      '<header class="ph"><div class="brand">' + logo + "<span>" + esc(D.BRAND) + "</span></div>" +
+      '<div class="ph-right">보장분석 리포트 <b>' + esc(date) + "</b>" +
+      '<span class="pgno">' + idx + " / " + total + "</span></div></header>" +
+      '<div class="phead"><h1>' + title + "</h1>" +
+      (subtitle ? '<p class="psub">' + subtitle + "</p>" : "") + "</div>" +
+      '<div class="pbody">' + inner + "</div>" +
+      '<footer class="pf"><span>' + esc(CUR_MANAGER || D.MANAGER) + "</span>" +
+      "<span>본 자료는 상담 참고용이며, 실제 보장은 약관이 우선합니다.</span></footer>" +
+      "</section>";
+  }
+
+  /* ---------------------------------------------------------------- 본문 */
+  function build(data, opts) {
+    opts = opts || {};
+    const sample = !!opts.sample;
+    CUR_MANAGER = (data.manager || "").trim() || D.MANAGER;
+    const logo = D.LOGO_SVG.replace("<svg ", '<svg class="mark" ', 1);
+    const total = 4;
+    const date = data.date || "";
+    const name = data.name || "고객";
+
+    const premRow = data.rows.find((r) => r.item === "월 납입료") || { before: 0, after: 0 };
+    const pb = num(premRow.before), pa = num(premRow.after);
+    const pDiff = pa - pb;
+    const pRate = pb ? ((pa - pb) / pb) * 100 : 0;
+    const yearly = Math.abs(pDiff) * 12;
+
+    /* --- 1쪽 KPI */
+    const kpi =
+      '<div class="kpi">' +
+      '<div class="kcard"><div class="klabel">현재 월 보험료</div>' +
+      '<div class="kval">' + fmt(pb) + '<span class="unit">원</span></div>' +
+      '<div class="knote">기존 가입 그대로</div></div>' +
+      '<div class="karrow">→</div>' +
+      '<div class="kcard"><div class="klabel">리모델링 후</div>' +
+      '<div class="kval">' + fmt(pa) + '<span class="unit">원</span></div>' +
+      '<div class="knote">보장은 늘리고 보험료는 낮춤</div></div>' +
+      '<div class="kcard accent"><div class="klabel">월 절감액</div>' +
+      '<div class="kval ' + (pDiff < 0 ? "down" : pDiff > 0 ? "up" : "") + '">' +
+      (pDiff > 0 ? "+" : pDiff < 0 ? "−" : "") + fmt(Math.abs(pDiff)) +
+      '<span class="unit">원</span></div>' +
+      '<div class="knote">연 ' + fmt(yearly) + "원 · " + (pRate >= 0 ? "+" : "") +
+      pRate.toFixed(1) + "%</div></div>" +
+      "</div>";
+
+    /* --- 1쪽 주요 변화 */
+    const cand = [
+      ["고액암", "고액암 진단비"], ["일반암(악성종양)", "일반암 진단비"],
+      ["뇌혈관(i60~69)", "뇌혈관 진단비"],
+      ["심혈관 합계(심부전·부정맥·심근)", "심혈관 진단비"],
+      ["질병 3% 이상", "질병 후유장해"], ["암 수술비", "암 수술비"],
+      ["질병/상해 입원일당", "입원 일당"], ["표적항암치료비", "표적항암 치료비"],
+      ["항암 약물·방사선 치료비", "항암 치료비"],
+    ];
+    const changes = [];
+    cand.forEach(function (pair) {
+      const row = data.rows.find((r) => r.item === pair[0]);
+      const b = row ? num(row.before) : 0;
+      const a = row ? num(row.after) : 0;
+      if (a - b > 0) changes.push({ d: a - b, label: pair[1], b: b, a: a });
+    });
+    changes.sort((x, y) => y.d - x.d);
+    const bullets = [];
+    changes.slice(0, 2).forEach(function (c) {
+      if (!c.b) bullets.push("<b>" + c.label + "</b> " + fmt(c.a) + "만원 <em>신설</em>");
+      else bullets.push("<b>" + c.label + "</b> " + fmt(c.b) + "만원 → <em>" + fmt(c.a) + "만원</em>");
+    });
+    if (pDiff < 0) {
+      bullets.push("<b>월 보험료</b> " + fmt(pb) + "원 → <em>" + fmt(pa) + "원</em> (월 " +
+        fmt(Math.abs(pDiff)) + "원 절감)");
+    } else {
+      bullets.push("<b>월 보험료</b> " + fmt(pb) + "원 → <em>" + fmt(pa) + "원</em>");
+    }
+    const norm = (x) => String(x).replace(/\s*\((유지|신규|해지|정리)\)\s*$/, "").trim();
+    const beforeNames = new Set((data.productsBefore || []).map(norm));
+    const kept = (data.productsAfter || []).filter((x) => beforeNames.has(norm(x)));
+    const newCnt = (data.productsAfter || []).length - kept.length;
+    const dropCnt = (data.productsBefore || []).length - kept.length;
+    if (newCnt > 0) {
+      bullets.push("<b>신규 계약 " + newCnt + "건</b>은 면책기간(질병 90일·상해 30일)과 알릴의무가 <em>다시 적용</em>됩니다");
+    }
+    const bulletsHtml = bullets.map(function (b, i) {
+      return '<li><span class="num">' + (i + 1) + "</span><div>" + b + "</div></li>";
+    }).join("");
+
+    /* --- 1쪽 핵심 담보 미니 표 */
+    const miniKeys = [
+      ["일반암(악성종양)", "일반암"], ["고액암", "고액암"],
+      ["뇌혈관(i60~69)", "뇌혈관"],
+      ["심혈관 합계(심부전·부정맥·심근)", "심혈관"],
+      ["질병 3% 이상", "후유장해(질병)"], ["질병/상해 입원일당", "입원 일당"],
+      ["암 수술비", "암 수술비"], ["입원의료비(연간 한도)", "실손 입원한도"],
+    ];
+    const mini = [];
+    miniKeys.forEach(function (pair) {
+      const row = data.rows.find((r) => r.item === pair[0]);
+      const b = row ? num(row.before) : 0;
+      const a = row ? num(row.after) : 0;
+      if (!b && !a) return;
+      mini.push('<tr><td>' + esc(pair[1]) + '</td><td class="r">' + fmt(b) +
+        '</td><td class="r strong">' + fmt(a) + '</td><td class="r">' + badge(b, a) + "</td></tr>");
+    });
+    const miniHtml = mini.length
+      ? '<table class="mini"><thead><tr><th>핵심 담보</th><th class="r">Before</th>' +
+        '<th class="r">AFTER</th><th class="r">증감</th></tr></thead><tbody>' + mini.join("") + "</tbody></table>"
+      : '<p class="mini-empty">엑셀을 올리거나 Before·AFTER 금액을 채우면 핵심 담보가 여기에 자동으로 정리됩니다.</p>';
+
+    const guide = [
+      ["2쪽", "3대 질병 · 사망 · 후유장해", "암·뇌·심장 보장이 얼마나 늘었는지"],
+      ["3쪽", "실손 · 입원 · 수술 특약", "실손·입원일당·수술비를 한 표에서 확인"],
+      ["4쪽", "승환 계약 · 알릴의무", "옮길 때 생길 손실과 고지 의무를 점검"],
+    ];
+    const guideHtml = guide.map(function (g) {
+      return '<div class="fcard"><span class="fp">' + g[0] + "</span><div><b>" + g[1] +
+        "</b><span>" + g[2] + "</span></div></div>";
+    }).join("");
+
+    const p1 =
+      '<div class="p1-wrap"><div class="p1-grid">' +
+      '<div class="p1-left">' + kpi +
+      '<div class="box grow"><div class="box-t">보장이 달라진 핵심 포인트</div>' +
+      '<ul class="changes">' + bulletsHtml + "</ul></div></div>" +
+      '<div class="p1-right">' +
+      '<div class="box tight"><div class="box-t">핵심 담보 한눈에 <span class="tn">단위: 만원</span></div>' +
+      miniHtml + "</div>" +
+      '<div class="note-strip"><b>가입 상품</b> 기존 ' + (data.productsBefore || []).length +
+      "건 → 리모델링 후 " + (data.productsAfter || []).length + "건 (유지 " + kept.length +
+      "건 · 신규 " + Math.max(0, newCnt) + "건" +
+      (dropCnt > 0 ? " · 정리 " + dropCnt + "건" : "") + ")</div>" +
+      "</div></div>" +
+      '<div class="p1-foot">' + guideHtml + "</div></div>";
+
+    /* --- 2쪽 */
+    const p2Left = table(picked(data.rows, ["사망", "후유장해", "암"]), null, false);
+    const p2Right = picked(data.rows, ["뇌", "심장"]);
+    const p2 =
+      '<div class="two-col">' +
+      '<div class="col">' + p2Left + "</div>" +
+      '<div class="col">' + table(p2Right, null, false) +
+      '<div class="tip"><b>3대 질병 보장 점검</b>암·뇌·심장은 <em>진단비</em>와 <em>수술비</em>가 따로 있습니다. ' +
+      "진단비가 0원이면 치료 시작 시점에 목돈이 나오지 않으니, 이번 리모델링에서 가장 먼저 채운 부분입니다.</div>" +
+      "</div></div>";
+
+    /* --- 3쪽 */
+    const p3Left = table(picked(data.rows, ["실손", "입원", "골절·깁스·화상"]), null, true);
+    const surgAll = picked(data.rows, ["수술"]);
+    const jong = {}, surgRest = [];
+    surgAll.forEach(function (x) {
+      if (!x.row) return;
+      const m = String(x.row.item).match(/^종수술 (\d)종 — (질병|상해)$/);
+      if (m) {
+        jong[m[1]] = jong[m[1]] || {};
+        jong[m[1]][m[2]] = [x.b, x.a];
+      } else surgRest.push(x);
+    });
+    const chips = Object.keys(jong).sort((a, b) => Number(a) - Number(b)).map(function (k) {
+      const v = jong[k];
+      const bq = (v["질병"] || [0, 0])[0], aq = (v["질병"] || [0, 0])[1];
+      const bs = (v["상해"] || [0, 0])[0], as = (v["상해"] || [0, 0])[1];
+      let left, right;
+      if (bq === bs && aq === as) { left = fmt(bq); right = fmt(aq); }
+      else { left = fmt(bq) + "/" + fmt(bs); right = fmt(aq) + "/" + fmt(as); }
+      return '<div class="chip"><span class="cn">' + k + '종</span><span class="cb">' +
+        left + "→<b>" + right + "</b></span></div>";
+    }).join("");
+
+    const others = picked(data.rows, ["화재", "운전자", "배상", "기타"]);
+    const sameItems = [], chgOthers = [];
+    others.forEach(function (x) {
+      if (!x.row) return;
+      if (Math.abs(x.a - x.b) < 1e-9 && x.b) sameItems.push(short(x.row.item) + " " + fmt(x.b));
+      else if (Math.abs(x.a - x.b) > 1e-9) chgOthers.push(x);
+    });
+    const commentList = (data.comments || []).slice(0, 3);
+    const commentHtml = commentList.length
+      ? commentList.map((c) => "<li>" + esc(c) + "</li>").join("")
+      : "<li>핵심 코멘트를 [기본정보·보험료] 탭에 적으면 이 자리에 그대로 인쇄됩니다.</li>";
+
+    const p3 =
+      '<div class="p3-grid">' +
+      '<div class="col">' + p3Left + "</div>" +
+      '<div class="col"><div class="box-t">수술 특약</div>' + table(surgRest, null, true) +
+      '<div class="surg"><div class="surg-t">종수술 1~5종 <span class="tn">단위: 만원 · 질병/상해</span></div>' +
+      '<div class="chips">' + chips + "</div></div>" +
+      '<div class="tip">수술비는 같은 질병 기준 1년에 1회 지급됩니다. 종수술 1종이 가장 가벼운 수술, 5종이 가장 큰 수술입니다.</div>' +
+      "</div></div>" +
+      '<div class="p3-bottom"><div class="box tight"><div class="box-t">상담 코멘트</div>' +
+      '<ul class="cmt">' + commentHtml + "</ul></div>" +
+      '<div class="same-strip"><b>그대로 유지되는 보장</b><span>' +
+      (sameItems.length ? sameItems.join(" · ") : "변동 없음 (단위: 만원)") + "</span>" +
+      chgOthers.map((x) => '<em>변경: ' + esc(short(x.row.item)) + " " + fmt(x.b) + " → " + fmt(x.a) + "</em>").join("") +
+      '<div class="same-note">위 특약은 기존 계약을 그대로 유지합니다. 갱신형은 갱신 시점에 보험료가 오를 수 있습니다.</div>' +
+      "</div></div>";
+
+    /* --- 4쪽 */
+    const swhRows = (data.swh || []).filter((s) => s.item || s.before || s.after).map(function (s) {
+      const bRaw = s.before, aRaw = s.after;
+      const b = cell(bRaw), a = cell(aRaw);
+      let dcell = esc(s.note || "");
+      const bn = Number(String(s.before == null ? "" : s.before).replace(/,/g, ""));
+      const an = Number(String(s.after == null ? "" : s.after).replace(/,/g, ""));
+      const bothNum = String(s.before || "").trim() !== "" && String(s.after || "").trim() !== "" &&
+        isFinite(bn) && isFinite(an) && !/[^\d,.\-]/.test(String(s.before) + String(s.after));
+      if (bothNum && an - bn !== 0) {
+        const d = an - bn;
+        dcell = '<span class="badge ' + (d > 0 ? "up" : "down") + '">' +
+          (d > 0 ? "▲" : "▼") + " " + fmt(Math.abs(d)) + "</span>";
+      }
+      return '<tr><td class="it">' + esc(s.item) + "</td><td>" + b +
+        '</td><td class="strong">' + a + '</td><td class="r">' + dcell + "</td></tr>";
+    }).join("");
+
+    let lastSec = null;
+    const histRows = (data.history || []).map(function (h) {
+      let out = "";
+      if (h.section !== lastSec) {
+        lastSec = h.section;
+        out += '<tr class="sec"><td colspan="4">' + esc(h.section) + "</td></tr>";
+      }
+      const chk = String(h.check || "–");
+      const cls = chk === "해당있음" ? "yes" : (chk === "해당없음" ? "no" : "zero");
+      const q = String(h.q || "").split("\n")[0];
+      const qq = q.length > 46 ? q.slice(0, 46) + "…" : q;
+      out += '<tr><td class="no">' + h.no + '</td><td class="q">' + esc(qq) +
+        '</td><td><span class="chk ' + cls + '">' + esc(chk) + '</span></td>' +
+        '<td class="dt">' + esc(h.detail || "") + "</td></tr>";
+      return out;
+    }).join("");
+
+    const p4 =
+      '<div class="p4-grid"><div>' +
+      '<div class="box-t">① 승환(대체) 계약 비교</div>' +
+      '<table class="swh"><thead><tr><th>항목</th><th>기존</th><th>신규</th><th>차이</th></tr></thead>' +
+      "<tbody>" + swhRows + "</tbody></table>" +
+      '<div class="sign"><div class="sign-t">승환 전 고객 확인</div>' +
+      "<p>위 내용(해지환급금 손실 · 면책기간 재적용 · 알릴의무 재적용)을 충분히 설명하고\n고객님의 확인을 받았습니다.</p>" +
+      '<div class="sign-row"><span>확인일자</span><i></i><span>고객 서명</span><i></i></div></div>' +
+      "</div><div>" +
+      '<div class="box-t">② 알릴의무(고지) 체크</div>' +
+      '<table class="hist"><thead><tr><th>No</th><th>질문</th><th>체크</th><th>상세</th></tr></thead>' +
+      "<tbody>" + histRows + "</tbody></table>" +
+      '<div class="warn"><div class="warn-t">승환 전 반드시 확인하세요</div>' +
+      '<div class="warn-3 side">' +
+      "<div><b>해지환급금 손실</b><p>기존 계약을 해지하면 낸 보험료보다 환급금이 적을 수 있습니다. 두 계약의 환급금을 숫자로 비교해 설명합니다.</p></div>" +
+      "<div><b>면책기간 재적용</b><p>신규 계약은 질병 90일·상해 30일 면책이 처음부터 다시 적용되고, 이 기간에는 보장이 되지 않습니다.</p></div>" +
+      "<div><b>알릴의무 재적용</b><p>병력 고지를 다시 해야 하며, 고지 위반 시 보장이 부인되거나 계약이 해지될 수 있습니다.</p></div>" +
+      "</div></div></div></div>";
+
+    const who = (data.name || "").trim() ? esc(data.name) + " 님" : "고객";
+    const sub1 = who + " · 상담일 " + esc(date) + (sample ? " · 가상 샘플 리포트" : "");
+    return [
+      page(1, total, "한눈에 보는 보장 리모델링", sub1, p1, date, logo, "p1"),
+      page(2, total, "3대 질병 · 사망 · 후유장해",
+        "같은 담보를 나란히 놓고 전·후를 비교했습니다 (단위: 만원 · ▲ 증가 ▼ 감소)", p2, date, logo, "p2"),
+      page(3, total, "실손 · 입원 · 수술 특약",
+        "매일 쓰는 보장부터 확인합니다 (단위: 만원 · ▲ 증가 ▼ 감소)", p3, date, logo, "p3"),
+      page(4, total, "승환 계약 · 알릴의무",
+        "새 계약으로 옮길 때 손해가 없는지 마지막으로 확인합니다", p4, date, logo, "p4"),
+    ].join("");
+  }
+
+  return { build: build, esc: esc, fmt: fmt };
+})();
