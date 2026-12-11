@@ -52,16 +52,68 @@
       if (!raw) return false;
       const o = JSON.parse(raw);
       if (!o || !o.data || !Array.isArray(o.data.rows)) return false;
-      data = o.data;
+      data = syncTemplateRows(o.data);
       sampleMode = !!o.sample;
       return true;
     } catch (e) { return false; }
+  }
+
+  /* 양식에 새로 추가된 담보 행을 기존 작업(저장본·옛 엑셀)에 끼워 넣는다.
+     입력해 둔 값은 그대로 두고, 없는 행만 0으로 채워 템플릿 순서를 맞춘다. */
+  function syncTemplateRows(d) {
+    if (!d || !Array.isArray(d.rows) || !D.TEMPLATE_ROWS.length) return d;
+    const byItem = new Map(d.rows.map((r) => [r.item, r]));
+    const template = new Set(D.TEMPLATE_ROWS.map((t) => t.item));
+    let added = 0;
+    const out = D.TEMPLATE_ROWS.map(function (t) {
+      const hit = byItem.get(t.item);
+      if (hit) return hit;
+      added += 1;
+      return { group: t.group, item: t.item, unit: t.unit, before: 0, after: 0, textB: "", textA: "" };
+    });
+    d.rows.forEach(function (r) { if (!template.has(r.item)) out.push(r); });
+    if (added) d.rows = out;
+    return d;
   }
 
   /* ------------------------------------------------------------ 요약 */
   function premium() {
     const row = data.rows.find((r) => r.item === "월 납입료");
     return { b: row ? Number(row.before) || 0 : 0, a: row ? Number(row.after) || 0 : 0 };
+  }
+
+  /* ------------------------------------------- 총 납입금액 = 기납입 + 납입예정 */
+  const PAID_NOW = "현재까지 낸 금액(기납입)";
+  const PAID_LATER = "앞으로 낼 금액(납입예정)";
+  const TOTAL_PAID = "총 납입금액(다 낸 금액)";
+
+  function recalcTotalPaid() {
+    const g = data.rows.find((r) => r.item === PAID_NOW);
+    const p = data.rows.find((r) => r.item === PAID_LATER);
+    const t = data.rows.find((r) => r.item === TOTAL_PAID);
+    if (!g || !p || !t) return false;
+    t.before = (Number(g.before) || 0) + (Number(p.before) || 0);
+    t.after = (Number(g.after) || 0) + (Number(p.after) || 0);
+    return true;
+  }
+
+  /* 엑셀에서 읽었을 때 총 납입금액이 비어 있으면(수식만 있거나 캐시 없음) 계산해 채운다 */
+  function ensureTotalPaid() {
+    const t = data.rows.find((r) => r.item === TOTAL_PAID);
+    if (!t) return;
+    if (!Number(t.before) && !Number(t.after)) recalcTotalPaid();
+  }
+
+  function syncTotalPaidDom() {
+    const t = data.rows.find((r) => r.item === TOTAL_PAID);
+    if (!t) return;
+    const idx = data.rows.indexOf(t);
+    ["before", "after"].forEach(function (f) {
+      const inp = document.querySelector('input.num[data-idx="' + idx + '"][data-f="' + f + '"]');
+      if (inp) inp.value = Number(t[f]) ? fmtNum(t[f]) : "";
+    });
+    const wrap = document.querySelector('.frow[data-row="' + idx + '"] .fdelta');
+    if (wrap) wrap.innerHTML = rowDelta(t);
   }
 
   function renderSummary() {
@@ -197,17 +249,18 @@
       rows.unshift({ group: "보험료", item: "월 납입료", unit: "원", before: 0, after: 0, textB: "", textA: "" });
       premIdx = 0;
     }
-    const prem = { b: Number(rows[premIdx].before) || 0, a: Number(rows[premIdx].after) || 0 };
+    // 납입 정보(갱신/비갱신 · 가입기간 · 월 납입료 · 기납입 · 납입예정 · 총 납입금액)를 템플릿 순서대로
+    const payRows = rows.map((r, i) => ({ r: r, i: i })).filter((x) => x.r.group === "보험료");
     pane.innerHTML =
       '<div class="grid3">' +
       '<label class="field"><span>고객명</span><input id="fName" value="' + R.esc(data.name) + '" placeholder="고객 이름"></label>' +
       '<label class="field"><span>상담일</span><input id="fDate" value="' + R.esc(data.date) + '" placeholder="2026.12.10"></label>' +
       '<label class="field"><span>담당자 <i>인쇄 하단에 표시</i></span><input id="fManager" value="' + R.esc(data.manager) + '" placeholder="소속 · 이름"></label>' +
       "</div>" +
-      '<div class="fsec"><div class="fsec-t">월 보험료</div>' +
-      '<div class="frow wide"><div class="fname">월 납입료 <i>원</i></div>' +
-      valField(premIdx, "before", rows[premIdx]) + valField(premIdx, "after", rows[premIdx]) +
-      '<div class="fdelta" id="premDelta">' + rowDelta(rows[premIdx]) + "</div></div></div>" +
+      '<div class="fsec"><div class="fsec-t">납입 정보 <i class="tn">갱신/비갱신·가입기간은 글자, 기납입·납입예정은 만원</i></div>' +
+      '<div class="fhead"><span>항목</span><span>Before</span><span>AFTER</span><span>증감</span></div>' +
+      payRows.map((x) => rowHtml(x.r, x.i)).join("") +
+      '<p class="hint">기납입·납입예정을 적으면 총 납입금액이 저절로 더해집니다(직접 고쳐도 됩니다). 총 납입금액은 2쪽 위에 Before → AFTER로 인쇄됩니다.</p></div>' +
       '<div class="grid2">' +
       '<label class="field col"><span>기존 가입 상품 <i>한 줄에 하나씩</i></span>' +
       '<textarea id="fProdB" rows="6" placeholder="한빛생명 / 무배당 종신보험">' +
@@ -310,6 +363,10 @@
       if (!row) return;
       if (f === "before" || f === "after") {
         applyValue(row, f, t.value);
+        if (row.item === PAID_NOW || row.item === PAID_LATER) {
+          recalcTotalPaid();
+          syncTotalPaidDom();
+        }
         const wrap = t.closest(".frow");
         const dEl = wrap && wrap.querySelector(".fdelta");
         if (dEl) dEl.innerHTML = rowDelta(row);
@@ -388,6 +445,7 @@
   }
 
   function renderForm() {
+    ensureTotalPaid();
     activateTab("basic");
     renderBasicPane($('[data-pane="basic"]'));
     TABS.slice(1, 4).forEach(function (t) {
@@ -576,6 +634,12 @@
       swh: sSwh ? parseSwh(wb, sSwh) : [],
       history: sHist ? parseHistory(wb, sHist) : [],
     };
+    if (!next.rows.length) {
+      next.rows = D.TEMPLATE_ROWS.map((r) => ({
+        group: r.group, item: r.item, unit: r.unit, before: 0, after: 0, textB: "", textA: "",
+      }));
+    }
+    syncTemplateRows(next);   // 옛 양식 파일이어도 새로 추가된 담보 행을 편집기에 보여 준다
     if (!next.swh.length) {
       next.swh = D.TEMPLATE_SWH.map((r) => ({ item: r.item, before: "", after: "", note: "", diff: "" }));
     }

@@ -74,8 +74,9 @@ window.BJReport = (function () {
     return fmt(n);
   }
 
-  function table(rows, groups, compact) {
-    let html = '<table class="cmp' + (compact ? " compact" : "") + '"><thead><tr>' +
+  function table(rows, groups, compact, dense) {
+    let html = '<table class="cmp' + (compact ? " compact" : "") + (dense ? " dense" : "") +
+      '"><thead><tr>' +
       '<th class="c-item">담보</th><th class="c-num">Before</th>' +
       '<th class="c-num">AFTER</th><th class="c-badge">증감</th></tr></thead><tbody>';
     let pending = [];
@@ -255,19 +256,45 @@ window.BJReport = (function () {
       "</div></div>" +
       '<div class="p1-foot">' + guideHtml + "</div></div>";
 
-    /* --- 2쪽 */
-    const p2Left = table(picked(data.rows, ["사망", "후유장해", "암"]), null, false);
+    const payRow = (item) => data.rows.find((r) => r.item === item) || {};
+    const totRow = payRow("총 납입금액(다 낸 금액)");
+    const renRow = payRow("갱신/비갱신");
+    const perRow = payRow("보험가입기간(납입/만기)");
+    const payPair = function (b, a, fmtv, unit) {
+      const bt = fmtv(b), at = fmtv(a);
+      const body = bt === at ? "<b>" + esc(at) + "</b>"
+        : esc(bt) + '<span class="u">→</span><b>' + esc(at) + "</b>";
+      return body + (unit ? "<em>" + unit + "</em>" : "");
+    };
+    const stripCells = [];
+    if (num(totRow.before) || num(totRow.after)) {
+      stripCells.push('<div class="ps"><span class="psl">총 납입금액</span><span class="psv">' +
+        payPair(num(totRow.before), num(totRow.after), fmt, "만원") + "</span></div>");
+    }
+    [["갱신/비갱신", renRow], ["가입기간(납입/만기)", perRow]].forEach(function (x) {
+      const bt = String(x[1].textB || "").trim(), at = String(x[1].textA || "").trim();
+      if (!bt && !at) return;
+      stripCells.push('<div class="ps"><span class="psl">' + esc(x[0]) + '</span><span class="psv sm">' +
+        payPair(bt || "–", at || "–", (v) => v) + "</span></div>");
+    });
+    const payStrip = stripCells.length ? '<div class="pay-strip">' + stripCells.join("") + "</div>" : "";
+
+    /* --- 2쪽 (행이 많아 3단: 사망·후유장해 / 암 / 뇌·심장) */
+    const p2Left = table(picked(data.rows, ["사망", "후유장해"]), null, true, true);
+    const p2Mid = table(picked(data.rows, ["암"]), null, true, true);
     const p2Right = picked(data.rows, ["뇌", "심장"]);
     const p2 =
-      '<div class="two-col">' +
+      payStrip +
+      '<div class="three-col">' +
       '<div class="col">' + p2Left + "</div>" +
-      '<div class="col">' + table(p2Right, null, false) +
+      '<div class="col">' + p2Mid + "</div>" +
+      '<div class="col">' + table(p2Right, null, true, true) +
       '<div class="tip"><b>3대 질병 보장 점검</b>암·뇌·심장은 <em>진단비</em>와 <em>수술비</em>가 따로 있습니다. ' +
       "진단비가 0원이면 치료 시작 시점에 목돈이 나오지 않으니, 이번 리모델링에서 가장 먼저 채운 부분입니다.</div>" +
       "</div></div>";
 
     /* --- 3쪽 */
-    const p3Left = table(picked(data.rows, ["실손", "입원", "골절·깁스·화상"]), null, true);
+    const p3Left = table(picked(data.rows, ["실손", "입원", "골절·깁스·화상"]), null, true, true);
     const surgAll = picked(data.rows, ["수술"]);
     const jong = {}, surgRest = [];
     surgAll.forEach(function (x) {
@@ -304,7 +331,7 @@ window.BJReport = (function () {
     const p3 =
       '<div class="p3-grid">' +
       '<div class="col">' + p3Left + "</div>" +
-      '<div class="col"><div class="box-t">수술 특약</div>' + table(surgRest, null, true) +
+      '<div class="col"><div class="box-t">수술 특약</div>' + table(surgRest, null, true, true) +
       '<div class="surg"><div class="surg-t">종수술 1~5종 <span class="tn">단위: 만원 · 질병/상해</span></div>' +
       '<div class="chips">' + chips + "</div></div>" +
       '<div class="tip">수술비는 같은 질병 기준 1년에 1회 지급됩니다. 종수술 1종이 가장 가벼운 수술, 5종이 가장 큰 수술입니다.</div>' +

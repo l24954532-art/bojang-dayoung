@@ -100,6 +100,15 @@ body{
 .cmp td{ padding:1.5mm 2.4mm; border-bottom:1px solid #EEF1F6; vertical-align:middle; }
 .cmp.compact td{ padding:1.45mm 2.4mm; }
 .cmp.compact tr.grp td{ padding:1.05mm 2.4mm; }
+/* 3대질병·입원·수술처럼 행이 많은 쪽 — 글씨는 읽히는 선에서 행 높이만 줄인다 */
+.cmp.dense{ font-size:13px; }
+.cmp.dense th{ padding:1.2mm 1.8mm; font-size:10px; }
+.cmp.dense td{ padding:1.05mm 1.8mm; }
+.cmp.dense .c-item{ font-size:12.5px; }
+.cmp.dense tr.grp td{ padding:1.0mm 1.8mm; font-size:11px; }
+.cmp.dense .badge{ font-size:10.5px; padding:.4mm 1.4mm; }
+.cmp.dense tr.meta td{ padding:1.3mm 1.8mm; }
+.cmp.dense tr.meta .mtxt{ font-size:10.5px; }
 .cmp tr.grp td{ background:#EBF0F7; font-weight:700; font-size:11.5px; letter-spacing:.04em;
                 padding:1.3mm 2.4mm; color:#25395C; }
 .c-item{ font-size:13.5px; }
@@ -117,6 +126,19 @@ body{
 
 .two-col{ display:grid; grid-template-columns:1fr 1fr; gap:9mm; }
 .two-col .col{ display:flex; flex-direction:column; }
+.three-col{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:7mm; }
+.three-col .col{ display:flex; flex-direction:column; min-width:0; }
+/* 2쪽 상단 띠 — 총 납입금액 · 갱신/비갱신 · 가입기간 */
+.pay-strip{ display:grid; grid-template-columns:0.9fr 1fr 1.25fr; gap:5mm; align-items:center;
+            background:var(--soft); border:1px solid #E3E8F0; border-radius:2.5mm;
+            padding:2.4mm 4mm; margin-bottom:4mm; }
+.pay-strip .psl{ display:block; font-size:10px; color:var(--sub); letter-spacing:.02em; margin-bottom:.5mm; }
+.pay-strip .psv{ font-size:19px; font-weight:700; letter-spacing:-.01em; font-variant-numeric:tabular-nums; }
+.pay-strip .psv b{ font-weight:700; color:var(--ink); }
+.pay-strip .psv em{ font-style:normal; font-size:11px; font-weight:600; color:var(--sub); margin-left:1.2mm; }
+.pay-strip .psv.sm{ font-size:12.5px; font-weight:600; }
+.pay-strip .psv.sm b{ font-size:13px; }
+.pay-strip .u{ color:#AEB9C9; font-weight:600; margin:0 1.6mm; }
 
 .tip{ background:#F7F9FC; border-radius:2mm; padding:3.2mm 4mm; font-size:11.5px; line-height:1.55;
       color:#4A5A72; margin-top:auto; }
@@ -125,16 +147,16 @@ body{
 
 /* ---------- p3 ---------- */
 .p3-grid{ display:grid; grid-template-columns:1fr 1fr; gap:8mm; }
-.p3-bottom{ display:grid; grid-template-columns:1.05fr 1fr; gap:6mm; margin-top:3mm; align-items:stretch; }
+.p3-bottom{ display:grid; grid-template-columns:1.05fr 1fr; gap:6mm; margin-top:1.6mm; align-items:stretch; }
 .p3-bottom .box{ display:flex; flex-direction:column; }
 .p3-grid .col{ display:flex; flex-direction:column; }
 .cmtbox{ margin-top:auto; }
 
-.surg{ margin-top:4mm; }
+.surg{ margin-top:3mm; }
 .surg-t{ font-size:11.5px; font-weight:700; margin-bottom:2mm; }
 .surg-t .tn{ font-size:9.5px; font-weight:500; color:#93A0B3; margin-left:2mm; }
 .chips{ display:grid; grid-template-columns:repeat(5,1fr); gap:2mm; }
-.chip{ background:var(--soft); border:1px solid #E3E8F0; border-radius:2mm; padding:2mm 1mm; text-align:center; }
+.chip{ background:var(--soft); border:1px solid #E3E8F0; border-radius:2mm; padding:1.6mm 1mm; text-align:center; }
 .chip .cn{ display:block; font-size:10px; color:var(--sub); margin-bottom:.6mm; }
 .chip .cb{ font-size:12px; font-variant-numeric:tabular-nums; color:#7C8A9E; }
 .chip .cb b{ color:var(--ink); font-size:13px; }
