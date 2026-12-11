@@ -88,7 +88,9 @@ window.BJReport = (function () {
         labels.push(esc(short(p.row.item)));
         const bt = p.tB || "–";
         const at = p.tA || "–";
-        if (bt !== at) { changed = true; vals.push(esc(bt) + " → " + esc(at)); }
+        if (bt === "–") { changed = true; vals.push(esc(at)); }
+        else if (at === "–") { changed = true; vals.push(esc(bt)); }
+        else if (bt !== at) { changed = true; vals.push(esc(bt) + " → " + esc(at)); }
         else { vals.push(esc(bt)); }
       });
       html += '<tr class="meta"><td class="c-item">' + labels.join(" · ") +
