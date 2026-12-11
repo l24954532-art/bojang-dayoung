@@ -239,7 +239,13 @@
   }
 
   function renderSwhPane(pane) {
-    const swhVal = (v) => (typeof v === "number" ? fmtNum(v) : String(v == null ? "" : v));
+    // 숫자·숫자글자는 자릿수 콤마로, '20/10'·'2015.03.02' 같은 글자는 그대로
+    const swhVal = (v) => {
+      if (typeof v === "number") return fmtNum(v);
+      const s = String(v == null ? "" : v).trim();
+      if (/^-?\d[\d,]*$/.test(s)) return Number(s.replace(/,/g, "")).toLocaleString("en-US");
+      return s;
+    };
     const swhRows = data.swh.map(function (s, i) {
       const judge = /판정|확인서/.test(s.item);
       return '<div class="frow swh" data-swh="' + i + '">' +
