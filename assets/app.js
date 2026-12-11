@@ -21,9 +21,6 @@
     { id: "swh", label: "승환·알릴의무" },
   ];
 
-  // 세대·%·통원/약제비처럼 숫자 합산이 아닌 칸은 글자 그대로 입력·표시 ('20/10')
-  const isTextRow = (r) => r.unit === "세대" || r.unit === "%" || /통원|약제비/.test(r.item || "");
-
   /* ------------------------------------------------------------ util */
   function fmtNum(v) {
     const n = Number(v) || 0;
@@ -123,30 +120,47 @@
     stage.style.setProperty("--pv-scale", s);
   }
 
+  /* ------------------------------------------------------------ 값 처리 */
+  // 담보 칸은 모두 글자를 받는다: 숫자(3,000) · 슬래시(20/10, 3,000/1,000) · 글자(4세대)
+  const isPlainNum = (v) => /^[\d,\s]*$/.test(String(v || "").trim());
+
+  function applyValue(row, field, raw) {
+    const txtKey = field === "before" ? "textB" : "textA";
+    const v = String(raw == null ? "" : raw).trim();
+    if (v === "") { row[field] = 0; row[txtKey] = ""; return; }
+    if (isPlainNum(v)) {
+      const digits = v.replace(/[^\d]/g, "");
+      row[field] = digits ? Number(digits) : 0;
+      row[txtKey] = "";
+      return;
+    }
+    // 슬래시·글자는 그대로 보관 (합계·PDF에 적힌 그대로)
+    row[field] = 0;
+    row[txtKey] = v;
+  }
+
   /* ------------------------------------------------------------ 폼 */
   function rowDelta(r) {
+    if ((r.textB || "").trim() || (r.textA || "").trim()) {
+      return '<span class="fdiff zero" title="슬래시·글자 입력은 증감을 계산하지 않습니다">–</span>';
+    }
     const d = (Number(r.after) || 0) - (Number(r.before) || 0);
     if (!d) return '<span class="fdiff zero">변동 없음</span>';
     return '<span class="fdiff ' + (d > 0 ? "up" : "down") + '">' +
       (d > 0 ? "▲" : "▼") + " " + fmtNum(Math.abs(d)) + "</span>";
   }
 
-  function numField(idx, field, val) {
-    return '<input class="num" data-idx="' + idx + '" data-f="' + field + '" inputmode="numeric" ' +
-      'value="' + (Number(val) ? fmtNum(val) : "") + '" placeholder="0" aria-label="' + field + '">';
+  function valField(idx, field, r) {
+    const txt = (r[field === "before" ? "textB" : "textA"] || "").trim();
+    const shown = txt ? txt : (Number(r[field]) ? fmtNum(r[field]) : "");
+    return '<input class="num" data-idx="' + idx + '" data-f="' + field + '" inputmode="text" ' +
+      'value="' + R.esc(shown) + '" placeholder="0 또는 20/10" aria-label="' + field + '">';
   }
 
   function rowHtml(r, idx) {
-    if (isTextRow(r)) {
-      return '<div class="frow text" data-row="' + idx + '">' +
-        '<div class="fname">' + R.esc(D.short(r.item)) + ' <i>' + R.esc(r.unit) + "</i></div>" +
-        '<input class="txt" data-idx="' + idx + '" data-f="textB" value="' + R.esc(r.textB) + '" placeholder="Before">' +
-        '<input class="txt" data-idx="' + idx + '" data-f="textA" value="' + R.esc(r.textA) + '" placeholder="AFTER">' +
-        '<span class="fdiff zero">—</span></div>';
-    }
     return '<div class="frow" data-row="' + idx + '">' +
       '<div class="fname">' + R.esc(D.short(r.item)) + ' <i>' + R.esc(r.unit || "만원") + "</i></div>" +
-      numField(idx, "before", r.before) + numField(idx, "after", r.after) +
+      valField(idx, "before", r) + valField(idx, "after", r) +
       '<div class="fdelta">' + rowDelta(r) + "</div></div>";
   }
 
@@ -192,8 +206,8 @@
       "</div>" +
       '<div class="fsec"><div class="fsec-t">월 보험료</div>' +
       '<div class="frow wide"><div class="fname">월 납입료 <i>원</i></div>' +
-      numField(premIdx, "before", prem.b) + numField(premIdx, "after", prem.a) +
-      '<div class="fdelta" id="premDelta">' + (premIdx >= 0 ? rowDelta(rows[premIdx]) : "") + "</div></div></div>" +
+      valField(premIdx, "before", rows[premIdx]) + valField(premIdx, "after", rows[premIdx]) +
+      '<div class="fdelta" id="premDelta">' + rowDelta(rows[premIdx]) + "</div></div></div>" +
       '<div class="grid2">' +
       '<label class="field col"><span>기존 가입 상품 <i>한 줄에 하나씩</i></span>' +
       '<textarea id="fProdB" rows="6" placeholder="한빛생명 / 무배당 종신보험">' +
@@ -205,7 +219,7 @@
       '<label class="field col"><span>핵심 코멘트 <i>3쪽 [상담 코멘트]에 그대로 인쇄 · 한 줄에 하나</i></span>' +
       '<textarea id="fCmt" rows="4" placeholder="① 3대질병 진단비를 새로 넣어 …">' +
       R.esc((data.comments || []).join("\n")) + "</textarea></label>" +
-      '<p class="hint">금액 단위는 만원, 보험료는 원입니다. 엑셀의 합계(N열)는 상품 칸을 자동 합산하므로 직접 적지 않습니다.</p>';
+      '<p class="hint">금액 단위는 만원, 보험료는 원입니다. 요청한 담보 칸 모두 「20/10」·「3,000/1,000」처럼 「/」를 그대로 적을 수 있습니다. 엑셀의 합계(N열)는 숫자만 적은 행은 자동 합산하고, 「/」를 쓴 행은 적은 값을 그대로 보여 줍니다.</p>';
 
     bind("fName", function (v) { data.name = v; persist(); renderOutput(); });
     bind("fDate", function (v) { data.date = v; persist(); renderOutput(); });
@@ -289,8 +303,7 @@
       const row = data.rows[idx];
       if (!row) return;
       if (f === "before" || f === "after") {
-        const digits = t.value.replace(/[^\d]/g, "");
-        row[f] = digits ? Number(digits) : 0;
+        applyValue(row, f, t.value);
         const wrap = t.closest(".frow");
         const dEl = wrap && wrap.querySelector(".fdelta");
         if (dEl) dEl.innerHTML = rowDelta(row);
@@ -331,16 +344,21 @@
   function onFocusFormat(e) {
     const t = e.target;
     if (t.classList && t.classList.contains("num")) {
-      const v = t.value.replace(/[^\d]/g, "");
-      t.value = v;
+      const v = t.value.trim();
+      if (isPlainNum(v)) t.value = v.replace(/[^\d]/g, "");   // 3,000 → 3000 (슬래시는 그대로 둔다)
     }
   }
   function onBlurFormat(e) {
     const t = e.target;
     if (!t.classList) return;
     if (t.classList.contains("num")) {
-      const v = t.value.replace(/[^\d]/g, "");
-      t.value = v ? Number(v).toLocaleString("en-US") : "";
+      const v = t.value.trim();
+      if (isPlainNum(v)) {
+        const d = v.replace(/[^\d]/g, "");
+        t.value = d ? Number(d).toLocaleString("en-US") : "";
+      } else {
+        t.value = v;                                           // 20/10 · 3,000/1,000 그대로
+      }
       return;
     }
     if (t.classList.contains("txt")) {
@@ -417,19 +435,19 @@
       if (a !== "" && a != null) grp = String(a).trim();
       const item = get(r, 2);
       if (item === "" || item == null) continue;
-      let total = 0, text = "";
+      let total = 0; const texts = [];
       for (let c = 4; c <= 13; c++) {
         const v = get(r, c);
         if (typeof v === "number") total += v;
-        else if (typeof v === "string" && v.trim() && !text) {
+        else if (typeof v === "string" && v.trim()) {
           const s = v.trim();
           if (/^-?[\d,]+(\.\d+)?$/.test(s)) total += Number(s.replace(/,/g, ""));
-          else text = s;
+          else texts.push(s);          // 슬래시·글자 — 여러 칸이면 ' / '로 이어 붙인다
         }
       }
       rows.push({
         group: grp, item: String(item).trim(),
-        unit: String(get(r, 3) || "").trim(), total: total, text: text,
+        unit: String(get(r, 3) || "").trim(), total: total, text: texts.join(" / "),
       });
     }
     return { products: products, rows: rows };

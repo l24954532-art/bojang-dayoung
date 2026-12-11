@@ -56,14 +56,22 @@ window.BJReport = (function () {
       const sel = [];
       items.forEach(function (r) {
         const b = num(r.before), a = num(r.after);
-        const txt = (r.textB || r.textA || "").trim();
-        if (b || a || txt) sel.push({ r: r, b: b, a: a, txt: txt });
+        const tB = String(r.textB == null ? "" : r.textB).trim();
+        const tA = String(r.textA == null ? "" : r.textA).trim();
+        if (b || a || tB || tA) sel.push({ r: r, b: b, a: a, tB: tB, tA: tA });
       });
       if (!sel.length) return;
       out.push({ grp: g });
-      sel.forEach((x) => out.push({ row: x.r, b: x.b, a: x.a, txt: x.txt }));
+      sel.forEach((x) => out.push({ row: x.r, b: x.b, a: x.a, tB: x.tB, tA: x.tA }));
     });
     return out;
+  }
+
+  /* 한 칸 표시 — 숫자와 슬래시 값이 같이 있으면 둘 다 보여 준다 (3,000 · 2/1) */
+  function cellVal(n, txt) {
+    if (txt && n) return fmt(n) + " · " + txt;
+    if (txt) return txt;
+    return fmt(n);
   }
 
   function table(rows, groups, compact) {
@@ -78,8 +86,8 @@ window.BJReport = (function () {
       let changed = false;
       pending.forEach(function (p) {
         labels.push(esc(short(p.row.item)));
-        const bt = (p.row.textB || "–").trim() || "–";
-        const at = (p.row.textA || "–").trim() || "–";
+        const bt = p.tB || "–";
+        const at = p.tA || "–";
         if (bt !== at) { changed = true; vals.push(esc(bt) + " → " + esc(at)); }
         else { vals.push(esc(bt)); }
       });
@@ -95,12 +103,14 @@ window.BJReport = (function () {
         html += '<tr class="grp"><td colspan="4">' + esc(item.grp) + "</td></tr>";
         return;
       }
-      if (item.txt && !item.b && !item.a) { pending.push(item); return; }
+      if (!item.b && !item.a && (item.tB || item.tA)) { pending.push(item); return; }
       flush();
       html += '<tr><td class="c-item">' + esc(short(item.row.item)) + "</td>" +
-        '<td class="c-num">' + fmt(item.b) + "</td>" +
-        '<td class="c-num strong">' + fmt(item.a) + "</td>" +
-        '<td class="c-badge">' + badge(item.b, item.a) + "</td></tr>";
+        '<td class="c-num">' + esc(cellVal(item.b, item.tB)) + "</td>" +
+        '<td class="c-num strong">' + esc(cellVal(item.a, item.tA)) + "</td>" +
+        '<td class="c-badge">' +
+        ((item.tB || item.tA) ? '<span class="badge zero">–</span>' : badge(item.b, item.a)) +
+        "</td></tr>";
     });
     flush();
     return html + "</tbody></table>";
