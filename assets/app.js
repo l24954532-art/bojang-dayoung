@@ -622,11 +622,17 @@
     const sSwh = findSheet(wb, "승환계약_비교");
     const sHist = findSheet(wb, "병력사항_고지체크");
     const sSum = findSheet(wb, "고객요약_비교표");
+    const gs = sSum ? cellGetter(wb.Sheets[sSum]) : null;
+
+    // 고객명/상담일: 고객요약_비교표(B4, E4) 우선, 없으면 Before_기존보험(D3, H3)
+    const rawName = (gs ? gs(4, 2) : "") || gb(3, 4) || "";
+    const rawDate = (gs ? gs(4, 5) : "") || gb(3, 8) || "";
+    const rawManager = (gs ? gs(4, 7) : "") || gb(3, 11) || D.MANAGER;
 
     const next = {
-      name: String(gb(3, 4) || "").trim(),
-      date: String(gb(3, 8) || "").trim(),
-      manager: String(gb(3, 11) || "").trim() || D.MANAGER,
+      name: String(rawName || "").trim(),
+      date: String(rawDate || "").trim(),
+      manager: String(rawManager || "").trim() || D.MANAGER,
       productsBefore: before.products,
       productsAfter: after.products,
       rows: mergeRows(before, after),
