@@ -118,6 +118,12 @@ body{
 .cmp tr.meta td{ padding:1.8mm 2.4mm; }
 .cmp tr.meta .mtxt{ text-align:left; font-size:11px; color:#5A6B85; }
 
+/* 플래티넘 건강 리셋 월렛 담보 표시 — 0원이어도 표에서 빠지지 않는다 */
+.wtag{ display:inline-block; margin-left:1.4mm; padding:.2mm 1.1mm; border-radius:.8mm;
+       font-size:8.5px; font-weight:700; color:#8A7434; background:#FBF4E2;
+       border:.4px solid #E7DCBE; white-space:nowrap; vertical-align:.4mm; }
+.cmp.dense .wtag{ font-size:7.5px; padding:.05mm .7mm; margin-left:.8mm; border-width:.3px; }
+
 .badge{ display:inline-block; padding:.5mm 1.8mm; border-radius:1.1mm; font-size:11.5px; font-weight:700;
         font-variant-numeric:tabular-nums; }
 .badge.up{ color:var(--up); background:var(--upbg); }

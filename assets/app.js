@@ -24,7 +24,8 @@
   /* ------------------------------------------------------------ util */
   function fmtNum(v) {
     const n = Number(v) || 0;
-    return n.toLocaleString("en-US");
+    /* 소수점(1.5·3.5)은 반올림하지 않는다 */
+    return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
   }
   function toast(msg, kind) {
     const t = $("#toast");
@@ -72,8 +73,44 @@
       return { group: t.group, item: t.item, unit: t.unit, before: 0, after: 0, textB: "", textA: "" };
     });
     d.rows.forEach(function (r) { if (!template.has(r.item)) out.push(r); });
-    if (added) d.rows = out;
+    // 옛 한 줄('질병/상해 입원일당')은 새 두 줄이 생긴 뒤에 옮긴다
+    const moved = splitLegacyIhd(out);
+    if (added || moved) d.rows = out;
     return d;
+  }
+
+  /* 옛 양식의 '질병/상해 입원일당' 한 줄 → '질병 입원일당' · '상해 입원일당' 두 줄로 옮긴다.
+     '1.5/2'처럼 적힌 값은 왼쪽=질병, 오른쪽=상해로 나눠 담고, 새 두 줄에 이미 값이 있으면 건드리지 않는다. */
+  const LEGACY_IHD = "질병/상해 입원일당";
+  const IHD_D = "질병 입원일당";
+  const IHD_S = "상해 입원일당";
+
+  function splitLegacyIhd(arr) {
+    const old = arr.find((r) => r.item === LEGACY_IHD);
+    if (!old) return false;
+    const hasVal = (r) => !!(Number(r.before) || Number(r.after) ||
+      String(r.textB || "").trim() || String(r.textA || "").trim());
+    const dRow = arr.find((r) => r.item === IHD_D);
+    const sRow = arr.find((r) => r.item === IHD_S);
+    if (!dRow || !sRow) return false;               // 새 두 줄이 아직 없으면 그대로 둔다
+    if (hasVal(dRow) || hasVal(sRow)) return false; // 이미 새 줄에 값이 있으면 건드리지 않는다
+    ["before", "after"].forEach(function (f) {
+      const tk = f === "before" ? "textB" : "textA";
+      const raw = String(old[tk] || "").trim() || (Number(old[f]) ? String(old[f]) : "");
+      if (!raw) return;
+      const parts = raw.split("/");
+      const put = function (row, val) {
+        const s = String(val == null ? "" : val).trim();
+        if (!s) return;
+        if (isPlainNum(s)) { row[f] = plainNum(s); row[tk] = ""; }
+        else { row[f] = 0; row[tk] = s; }
+      };
+      put(dRow, parts[0]);
+      if (parts.length > 1) put(sRow, parts[1]);
+    });
+    const at = arr.indexOf(old);
+    if (at >= 0) arr.splice(at, 1);
+    return true;
   }
 
   /* ------------------------------------------------------------ 요약 */
@@ -173,16 +210,21 @@
   }
 
   /* ------------------------------------------------------------ 값 처리 */
-  // 담보 칸은 모두 글자를 받는다: 숫자(3,000) · 슬래시(20/10, 3,000/1,000) · 글자(4세대)
-  const isPlainNum = (v) => /^[\d,\s]*$/.test(String(v || "").trim());
+  // 담보 칸은 모두 글자를 받는다: 숫자(3,000) · 소수점(1.5) · 슬래시(20/10, 3,000/1,000) · 글자(4세대)
+  const NUM_RE = /^\d[\d,]*(?:\.\d*)?$/;              // 3,000 · 1.5 · 1.(입력 중) — 소수점을 깎지 않는다
+  const isPlainNum = (v) => NUM_RE.test(String(v == null ? "" : v).trim());
+  function plainNum(v) {
+    const t = String(v == null ? "" : v).trim().replace(/[,\s]/g, "");
+    const n = Number(t);
+    return isFinite(n) ? n : 0;
+  }
 
   function applyValue(row, field, raw) {
     const txtKey = field === "before" ? "textB" : "textA";
     const v = String(raw == null ? "" : raw).trim();
     if (v === "") { row[field] = 0; row[txtKey] = ""; return; }
     if (isPlainNum(v)) {
-      const digits = v.replace(/[^\d]/g, "");
-      row[field] = digits ? Number(digits) : 0;
+      row[field] = plainNum(v);          // 1.5 → 1.5 (예전엔 소수점을 지워 15가 되거나 반올림됐다)
       row[txtKey] = "";
       return;
     }
@@ -272,7 +314,7 @@
       '<label class="field col"><span>핵심 코멘트 <i>3쪽 [상담 코멘트]에 그대로 인쇄 · 한 줄에 하나</i></span>' +
       '<textarea id="fCmt" rows="4" placeholder="① 3대질병 진단비를 새로 넣어 …">' +
       R.esc((data.comments || []).join("\n")) + "</textarea></label>" +
-      '<p class="hint">금액 단위는 만원, 보험료는 원입니다. 요청한 담보 칸 모두 「20/10」·「3,000/1,000」처럼 「/」를 그대로 적을 수 있습니다. 엑셀의 합계(N열)는 숫자만 적은 행은 자동 합산하고, 「/」를 쓴 행은 적은 값을 그대로 보여 줍니다.</p>';
+      '<p class="hint">금액 단위는 만원, 보험료는 원입니다. 요청한 담보 칸 모두 「20/10」·「3,000/1,000」처럼 「/」를 그대로 적을 수 있고, 1.5·3.5 같은 소수점도 반올림하지 않고 그대로 계산합니다. 엑셀의 합계(N열)는 숫자만 적은 행은 자동 합산하고, 「/」를 쓴 행은 적은 값을 그대로 보여 줍니다.</p>';
 
     bind("fName", function (v) { data.name = v; persist(); renderOutput(); });
     bind("fDate", function (v) { data.date = v; persist(); renderOutput(); });
@@ -408,7 +450,7 @@
     const t = e.target;
     if (t.classList && t.classList.contains("num")) {
       const v = t.value.trim();
-      if (isPlainNum(v)) t.value = v.replace(/[^\d]/g, "");   // 3,000 → 3000 (슬래시는 그대로 둔다)
+      if (isPlainNum(v)) t.value = v.replace(/[,\s]/g, "");   // 3,000 → 3000 (슬래시·소수점은 그대로)
     }
   }
   function onBlurFormat(e) {
@@ -417,8 +459,7 @@
     if (t.classList.contains("num")) {
       const v = t.value.trim();
       if (isPlainNum(v)) {
-        const d = v.replace(/[^\d]/g, "");
-        t.value = d ? Number(d).toLocaleString("en-US") : "";
+        t.value = v.replace(/[,\s]/g, "") === "" ? "" : fmtNum(plainNum(v));   // 1.5 그대로
       } else {
         t.value = v;                                           // 20/10 · 3,000/1,000 그대로
       }

@@ -17,7 +17,8 @@ window.BJReport = (function () {
     if (n === null || n === undefined || n === "") return "0";
     const v = Number(n);
     if (!isFinite(v)) return "0";
-    return Math.round(v).toLocaleString("en-US");
+    /* 소수점(1.5·3.5)은 반올림하지 않는다 — 최대 두 자리까지만 남기고 정수는 그대로 */
+    return (Math.round(v * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
   }
 
   const num = (v) => {
@@ -49,6 +50,23 @@ window.BJReport = (function () {
   }
 
   /* ---------------------------------------------------------------- 표 */
+  /* 중겸 주력 비급여 플랜(플래티넘 건강 리셋 월렛) 11개 담보 —
+     Before·AFTER가 0원이어도 리포트 2·3쪽 표에서 빠지지 않게 항상 보여 준다. */
+  const WALLET = [
+    "상해사망(선택가능)",
+    "비급여 암수술(기/갑 포함)",
+    "비급여 항암방사선(기/갑 포함)",
+    "비급여 항암약물 1~3기(기/갑 포함)",
+    "비급여 항암약물 4기(기/갑 포함)",
+    "암 중환자실 치료(연 1회)",
+    "2대질병 중환자실 치료(연 1회)",
+    "비급여 2대질병 수술(회당)",
+    "상급종합병원 질병수술비",
+    "특정순환계질환 수술비(관혈/비관혈)",
+    "질병 1~5종 수술 동반입원비",
+  ];
+  const isWallet = (item) => WALLET.indexOf(item) >= 0;
+
   function picked(rows, groups) {
     const out = [];
     groups.forEach(function (g) {
@@ -58,11 +76,12 @@ window.BJReport = (function () {
         const b = num(r.before), a = num(r.after);
         const tB = String(r.textB == null ? "" : r.textB).trim();
         const tA = String(r.textA == null ? "" : r.textA).trim();
-        if (b || a || tB || tA) sel.push({ r: r, b: b, a: a, tB: tB, tA: tA });
+        const wl = isWallet(r.item);
+        if (b || a || tB || tA || wl) sel.push({ r: r, b: b, a: a, tB: tB, tA: tA, wl: wl });
       });
       if (!sel.length) return;
       out.push({ grp: g });
-      sel.forEach((x) => out.push({ row: x.r, b: x.b, a: x.a, tB: x.tB, tA: x.tA }));
+      sel.forEach((x) => out.push({ row: x.r, b: x.b, a: x.a, tB: x.tB, tA: x.tA, wl: x.wl }));
     });
     return out;
   }
@@ -108,11 +127,14 @@ window.BJReport = (function () {
       }
       if (!item.b && !item.a && (item.tB || item.tA)) { pending.push(item); return; }
       flush();
-      html += '<tr><td class="c-item">' + esc(short(item.row.item)) + "</td>" +
+      html += '<tr><td class="c-item">' + esc(short(item.row.item)) +
+        (item.wl ? ' <span class="wtag">월렛</span>' : "") + "</td>" +
         '<td class="c-num">' + esc(cellVal(item.b, item.tB)) + "</td>" +
         '<td class="c-num strong">' + esc(cellVal(item.a, item.tA)) + "</td>" +
         '<td class="c-badge">' +
-        ((item.tB || item.tA) ? '<span class="badge zero">–</span>' : badge(item.b, item.a)) +
+        ((item.tB || item.tA)
+          ? '<span class="badge zero">–</span>'
+          : (item.b || item.a ? badge(item.b, item.a) : '<span class="badge zero">–</span>')) +
         "</td></tr>";
     });
     flush();
@@ -175,7 +197,8 @@ window.BJReport = (function () {
       ["뇌혈관(i60~69)", "뇌혈관 진단비"],
       ["심혈관 합계(심부전·부정맥·심근)", "심혈관 진단비"],
       ["질병 3% 이상", "질병 후유장해"], ["암 수술비", "암 수술비"],
-      ["질병/상해 입원일당", "입원 일당"], ["표적항암치료비", "표적항암 치료비"],
+      ["질병 입원일당", "질병 입원일당"], ["상해 입원일당", "상해 입원일당"],
+      ["표적항암치료비", "표적항암 치료비"],
       ["항암 약물·방사선 치료비", "항암 치료비"],
     ];
     const changes = [];
@@ -214,7 +237,8 @@ window.BJReport = (function () {
       ["일반암(악성종양)", "일반암"], ["고액암", "고액암"],
       ["뇌혈관(i60~69)", "뇌혈관"],
       ["심혈관 합계(심부전·부정맥·심근)", "심혈관"],
-      ["질병 3% 이상", "후유장해(질병)"], ["질병/상해 입원일당", "입원 일당"],
+      ["질병 3% 이상", "후유장해(질병)"],
+      ["질병 입원일당", "질병 입원일당"], ["상해 입원일당", "상해 입원일당"],
       ["암 수술비", "암 수술비"], ["입원의료비(연간 한도)", "실손 입원한도"],
     ];
     const mini = [];
