@@ -96,6 +96,31 @@ window.BJReport = (function () {
     return out;
   }
 
+  /* picked() 결과에서 실제 담보 줄 수 (구역 라벨 줄 제외) */
+  function countPicked(items) {
+    return items.filter((x) => x.row).length;
+  }
+
+  /* 담보가 많은 표를 두 열로 나눈다 — 담보 줄 수를 절반으로 맞추고,
+     첫 열에 이어지는 구역은 둘째 열에 «(계속)» 라벨을 다시 붙인다. */
+  function splitPicked(items, contLabel) {
+    const rowsOnly = items.filter((x) => x.row);
+    const target = Math.ceil(rowsOnly.length / 2);
+    if (!rowsOnly.length || target >= rowsOnly.length) return null;
+    const outA = [], outB = [];
+    let n = 0, prevGrp = null;
+    rowsOnly.forEach(function (x) {
+      const into = n < target ? outA : outB;
+      if (x.row.group !== prevGrp) into.push({ grp: x.row.group });
+      into.push(x);
+      prevGrp = x.row.group;
+      n += 1;
+    });
+    const lastA = outA.length ? outA[outA.length - 1].grp : null;
+    if (outB.length && contLabel && outB[0].grp === lastA) outB[0] = { grp: contLabel };
+    return [outA, outB];
+  }
+
   /* 한 칸 표시 — 숫자와 슬래시 값이 같이 있으면 둘 다 보여 준다 (3,000 · 2/1) */
   function cellVal(n, txt) {
     if (txt && n) return fmt(n) + " · " + txt;
@@ -103,11 +128,16 @@ window.BJReport = (function () {
     return fmt(n);
   }
 
-  function table(rows, groups, compact, dense) {
+  /* rows: picked() 결과 · mode "new"(무보험 신규)면 Before·증감 없이 «담보 · 보장 금액» 두 칸만 */
+  function table(rows, groups, compact, dense, mode) {
+    const isNewMode = mode === "new";
+    const span = isNewMode ? 2 : 4;
     let html = '<table class="cmp' + (compact ? " compact" : "") + (dense ? " dense" : "") +
-      '"><thead><tr>' +
-      '<th class="c-item">담보</th><th class="c-num">Before</th>' +
-      '<th class="c-num">AFTER</th><th class="c-badge">증감</th></tr></thead><tbody>';
+      (isNewMode ? " newmode" : "") + '"><thead><tr>' +
+      '<th class="c-item">담보</th>' +
+      (isNewMode ? '<th class="c-num">보장 금액</th>'
+        : '<th class="c-num">Before</th><th class="c-num">AFTER</th><th class="c-badge">증감</th>') +
+      "</tr></thead><tbody>";
     let pending = [];
 
     function flush() {
@@ -118,34 +148,40 @@ window.BJReport = (function () {
         labels.push(esc(short(p.row.item)));
         const bt = p.tB || "–";
         const at = p.tA || "–";
+        if (isNewMode) { if (bt !== "–") changed = true; vals.push(esc(at === "–" ? bt : at)); return; }
         if (bt === "–") { changed = true; vals.push(esc(at)); }
         else if (at === "–") { changed = true; vals.push(esc(bt)); }
         else if (bt !== at) { changed = true; vals.push(esc(bt) + " → " + esc(at)); }
         else { vals.push(esc(bt)); }
       });
       html += '<tr class="meta"><td class="c-item">' + labels.join(" · ") +
-        '</td><td colspan="3" class="mtxt">' + vals.join(" · ") +
-        (changed ? "" : " (변동 없음)") + "</td></tr>";
+        '</td><td colspan="' + (span - 1) + '" class="mtxt">' + vals.join(" · ") +
+        (changed || isNewMode ? "" : " (변동 없음)") + "</td></tr>";
       pending = [];
     }
 
     rows.forEach(function (item) {
       if (item.grp) {
         flush();
-        html += '<tr class="grp"><td colspan="4">' + esc(item.grp) + "</td></tr>";
+        html += '<tr class="grp"><td colspan="' + span + '">' + esc(item.grp) + "</td></tr>";
         return;
       }
       if (!item.b && !item.a && (item.tB || item.tA)) { pending.push(item); return; }
       flush();
       html += '<tr><td class="c-item">' + esc(short(item.row.item)) +
-        (item.wl ? ' <span class="wtag">월렛</span>' : "") + "</td>" +
-        '<td class="c-num">' + esc(cellVal(item.b, item.tB)) + "</td>" +
-        '<td class="c-num strong">' + esc(cellVal(item.a, item.tA)) + "</td>" +
-        '<td class="c-badge">' +
-        ((item.tB || item.tA)
-          ? '<span class="badge zero">–</span>'
-          : (item.b || item.a ? badge(item.b, item.a) : '<span class="badge zero">–</span>')) +
-        "</td></tr>";
+        (item.wl ? ' <span class="wtag">월렛</span>' : "") + "</td>";
+      if (isNewMode) {
+        html += '<td class="c-num strong">' + esc(cellVal(item.a, item.tA)) + "</td>";
+      } else {
+        html += '<td class="c-num">' + esc(cellVal(item.b, item.tB)) + "</td>" +
+          '<td class="c-num strong">' + esc(cellVal(item.a, item.tA)) + "</td>" +
+          '<td class="c-badge">' +
+          ((item.tB || item.tA)
+            ? '<span class="badge zero">–</span>'
+            : (item.b || item.a ? badge(item.b, item.a) : '<span class="badge zero">–</span>')) +
+          "</td>";
+      }
+      html += "</tr>";
     });
     flush();
     return html + "</tbody></table>";
@@ -340,23 +376,34 @@ window.BJReport = (function () {
     });
     const payStrip = stripCells.length ? '<div class="pay-strip">' + stripCells.join("") + "</div>" : "";
 
-    /* --- 2쪽 (행이 많아 3단: 사망·후유장해 / 암 / 뇌·심장) */
-    const p2Left = table(picked(data.rows, ["사망", "후유장해"]), null, true, true);
-    const p2Mid = table(picked(data.rows, ["암"]), null, true, true);
-    const p2Right = picked(data.rows, ["뇌", "심장"]);
-    const p2 =
-      payStrip +
-      '<div class="three-col">' +
-      '<div class="col">' + p2Left + "</div>" +
-      '<div class="col">' + p2Mid + "</div>" +
-      '<div class="col">' + table(p2Right, null, true, true) +
-      '<div class="tip"><b>3대 질병 보장 점검</b>암·뇌·심장은 <em>진단비</em>와 <em>수술비</em>가 따로 있습니다. ' +
+    /* --- 2쪽 (행이 많아 3단: 사망·후유장해 / 암 / 뇌·심장)
+       암 담보가 많으면(15줄 이상) 암 표를 두 열로 나누고, 왼쪽 열에 뇌·심장을 내린다. */
+    const tmode = isNew ? "new" : null;
+    const tipCancer = '<div class="tip"><b>3대 질병 보장 점검</b>암·뇌·심장은 <em>진단비</em>와 <em>수술비</em>가 따로 있습니다. ' +
       "진단비가 0원이면 치료 시작 시점에 목돈이 나오지 않으니, " +
-      (isNew ? "이번 신규 설계" : "이번 리모델링") + "에서 가장 먼저 채운 부분입니다.</div>" +
-      "</div></div>";
+      (isNew ? "이번 신규 설계" : "이번 리모델링") + "에서 가장 먼저 채운 부분입니다.</div>";
+    const lifeItems = picked(data.rows, ["사망", "후유장해"]);
+    const hbItems = picked(data.rows, ["뇌", "심장"]);
+    const cancerItems = picked(data.rows, ["암"]);
+    const cancerSplit = countPicked(cancerItems) > 14 ? splitPicked(cancerItems, "암 (계속)") : null;
+    const p2 = cancerSplit
+      ? payStrip +
+        '<div class="three-col wide-left">' +
+        '<div class="col">' + table(lifeItems, null, true, true, tmode) +
+        (countPicked(hbItems) ? table(hbItems, null, true, true, tmode) : "") + "</div>" +
+        '<div class="col">' + table(cancerSplit[0], null, true, true, tmode) + "</div>" +
+        '<div class="col">' + table(cancerSplit[1], null, true, true, tmode) + tipCancer + "</div>" +
+        "</div>"
+      : payStrip +
+        '<div class="three-col">' +
+        '<div class="col">' + table(lifeItems, null, true, true, tmode) + "</div>" +
+        '<div class="col">' + table(cancerItems, null, true, true, tmode) + "</div>" +
+        '<div class="col">' + table(hbItems, null, true, true, tmode) + tipCancer + "</div>" +
+        "</div>";
 
     /* --- 3쪽 */
-    const p3Left = table(picked(data.rows, ["실손", "입원", "골절·깁스·화상"]), null, true, true);
+    const p3LeftItems = picked(data.rows, ["실손", "입원", "골절·깁스·화상"]);
+    const othersItems = picked(data.rows, ["화재", "운전자", "배상", "기타"]);
     const surgAll = picked(data.rows, ["수술"]);
     const jong = {}, surgRest = [];
     surgAll.forEach(function (x) {
@@ -389,7 +436,6 @@ window.BJReport = (function () {
     const commentHtml = commentList.length
       ? commentList.map((c) => "<li>" + esc(c) + "</li>").join("")
       : "<li>핵심 코멘트를 [기본정보·보험료] 탭에 적으면 이 자리에 그대로 인쇄됩니다.</li>";
-
     const sameStrip = isNew
       ? '<div class="same-strip"><b>신규 가입 안내</b><span>모든 특약이 이번 신규 설계로 새로 시작됩니다.</span>' +
         '<div class="same-note">갱신형 특약은 갱신 시점에 보험료가 오를 수 있습니다.</div></div>'
@@ -399,17 +445,36 @@ window.BJReport = (function () {
         '<div class="same-note">위 특약은 기존 계약을 그대로 유지합니다. 갱신형은 갱신 시점에 보험료가 오를 수 있습니다.</div>' +
         "</div>";
 
-    const p3 =
-      '<div class="p3-grid">' +
-      '<div class="col">' + p3Left + "</div>" +
-      '<div class="col"><div class="box-t">수술 특약</div>' + table(surgRest, null, true, true) +
+    /* 수술 특약이 많으면 두 열로 나누고, 배상·기타·화재·운전자 담보가 값으로 있으면 표로 같이 보여 준다 */
+    const surgParts = countPicked(surgRest) > 12 ? splitPicked(surgRest, "수술 (계속)") : null;
+    const othersTable = countPicked(othersItems)
+      ? '<div class="sub-t">배상 · 기타 · 화재 · 운전자 <span class="tn">단위: 만원</span></div>' +
+        table(othersItems, null, true, true, tmode)
+      : "";
+    /* 신규(무보험) 모드에서는 «그대로 유지되는 보장» 띠가 없어 배상·기타가 인쇄되지 않았다 */
+    const othersInCol1 = isNew ? othersTable : "";
+    const surgChips =
       '<div class="surg"><div class="surg-t">종수술 1~5종 <span class="tn">단위: 만원 · 질병/상해</span></div>' +
-      '<div class="chips">' + chips + "</div></div>" +
-      '<div class="tip">수술비는 같은 질병 기준 1년에 1회 지급됩니다. 종수술 1종이 가장 가벼운 수술, 5종이 가장 큰 수술입니다.</div>' +
-      "</div></div>" +
+      '<div class="chips">' + chips + "</div>" +
+      '<p class="surg-note">수술비는 같은 질병 기준 1년에 1회 지급됩니다. 종수술 1종이 가장 가벼운 수술, 5종이 가장 큰 수술입니다.</p>' +
+      "</div>";
+
+    const p3Bottom =
       '<div class="p3-bottom"><div class="box tight"><div class="box-t">상담 코멘트</div>' +
       '<ul class="cmt">' + commentHtml + "</ul></div>" +
-      sameStrip + "</div></div>";
+      sameStrip + "</div>";
+
+    const p3 = surgParts
+      ? '<div class="p3-grid split">' +
+        '<div class="col">' + table(p3LeftItems, null, true, true, tmode) + othersInCol1 + "</div>" +
+        '<div class="col">' + table(surgParts[0], null, true, true, tmode) + "</div>" +
+        '<div class="col">' + table(surgParts[1], null, true, true, tmode) + surgChips + "</div>" +
+        "</div>" + p3Bottom
+      : '<div class="p3-grid">' +
+        '<div class="col">' + table(p3LeftItems, null, true, true, tmode) + othersInCol1 + "</div>" +
+        '<div class="col"><div class="box-t">수술 특약</div>' + table(surgRest, null, true, true, tmode) +
+        surgChips + "</div>" +
+        "</div>" + p3Bottom;
 
     /* --- 4쪽 */
     const swhRows = (data.swh || []).filter((s) => s.item || s.before || s.after).map(function (s) {
@@ -507,12 +572,39 @@ window.BJReport = (function () {
         isNew ? "신규 설계 담보와 보장 금액을 정리했습니다 (단위: 만원)"
           : "같은 담보를 나란히 놓고 전·후를 비교했습니다 (단위: 만원 · ▲ 증가 ▼ 감소)", p2, date, logo, "p2"),
       page(3, total, "실손 · 입원 · 수술 특약",
-        "매일 쓰는 보장부터 확인합니다 (단위: 만원 · ▲ 증가 ▼ 감소)", p3, date, logo, "p3"),
+        isNew ? "매일 쓰는 보장부터 확인합니다 (단위: 만원)"
+          : "매일 쓰는 보장부터 확인합니다 (단위: 만원 · ▲ 증가 ▼ 감소)", p3, date, logo, "p3"),
       page(4, total, isNew ? "신규 가입 · 알릴의무" : "승환 계약 · 알릴의무",
         isNew ? "새 계약 가입 전 면책기간과 알릴의무를 마지막으로 확인합니다"
           : "새 계약으로 옮길 때 손해가 없는지 마지막으로 확인합니다", p4, date, logo, "p4"),
     ].join("");
   }
 
-  return { build: build, esc: esc, fmt: fmt };
+  /* ---------------------------------------------------------------- 넘침 자동 보정
+   * 담보가 유난히 많은 엑셀이 와도 쪽이 넘치지 않게, 넘친 쪽만 행 간격·글씨를 한 단계씩 줄인다.
+   * (fit1 → fit2) 구조를 바꾸지 않고 몇 px만 모자라는 경우를 안전하게 메운다. */
+  function fit(root) {
+    if (!root) return;
+    const pages = Array.prototype.slice.call(root.querySelectorAll(".page"));
+    if (!pages.length) return;
+    /* 인쇄본(#printRoot)은 평소 display:none 이라 그대로는 높이를 잴 수 없다 —
+       보이지 않는 자리로 옮겨 잠시 재고 바로 되돌린다. */
+    const hidden = window.getComputedStyle(root).display === "none";
+    const saved = hidden ? root.getAttribute("style") : null;
+    if (hidden) {
+      root.style.cssText = "display:block;position:absolute;left:-99999px;top:0;width:297mm;height:auto;";
+    }
+    pages.forEach(function (p) {
+      p.classList.remove("fit1", "fit2");
+      const body = p.querySelector(".pbody");
+      if (!body) return;
+      if (body.scrollHeight - body.clientHeight > 1) p.classList.add("fit1");
+      if (body.scrollHeight - body.clientHeight > 1) p.classList.add("fit2");
+    });
+    if (hidden) {
+      if (saved === null) root.removeAttribute("style"); else root.setAttribute("style", saved);
+    }
+  }
+
+  return { build: build, esc: esc, fmt: fmt, fit: fit };
 })();

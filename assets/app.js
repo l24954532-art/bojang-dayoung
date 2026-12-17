@@ -170,6 +170,7 @@
   const renderOutput = debounce(function () {
     const html = R.build(data, { sample: sampleMode });
     $("#printRoot").innerHTML = html;
+    R.fit($("#printRoot"));
     buildPreview(html);
     renderSummary();
   }, 120);
@@ -180,6 +181,7 @@
   function buildPreview(html) {
     const stage = $("#previewRoot");
     stage.innerHTML = html;
+    R.fit(stage);
     /* 각 쪽을 축소용 래퍼로 감싼다 (인쇄본 #printRoot 는 감싸지 않음) */
     const pages = $$(".page", stage);
     pages.forEach(function (pg, i) {
@@ -786,6 +788,7 @@
     $("#btnPrint").addEventListener("click", function () {
       renderSummary();
       $("#printRoot").innerHTML = R.build(data, { sample: sampleMode });
+      R.fit($("#printRoot"));
       setTimeout(() => window.print(), 60);
     });
 
@@ -801,6 +804,7 @@
     window.addEventListener("resize", debounce(layoutPreview, 120));
     window.addEventListener("beforeprint", function () {
       $("#printRoot").innerHTML = R.build(data, { sample: sampleMode });
+      R.fit($("#printRoot"));
     });
 
     const tip = $("#pvTip");
