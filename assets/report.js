@@ -49,6 +49,16 @@ window.BJReport = (function () {
     return '<span class="badge ' + cls + '">' + arrow + " " + fmt(Math.abs(d)) + "</span>";
   }
 
+  /* KPI 큰 숫자가 카드 폭을 넘어 «원»만 다음 줄로 내려가지 않게 글자 수에 따라 크기를 줄인다 */
+  function kpiFs(txt) {
+    const n = String(txt).length;
+    if (n <= 8) return "";
+    if (n === 9) return ' style="font-size:28px"';
+    if (n === 10) return ' style="font-size:24px"';
+    if (n === 11) return ' style="font-size:22px"';
+    return ' style="font-size:18px"';
+  }
+
   /* ---------------------------------------------------------------- 표 */
   /* 중겸 주력 비급여 플랜(플래티넘 건강 리셋 월렛) 11개 담보 —
      Before·AFTER가 0원이어도 리포트 2·3쪽 표에서 빠지지 않게 항상 보여 준다. */
@@ -173,23 +183,39 @@ window.BJReport = (function () {
     const pRate = pb ? ((pa - pb) / pb) * 100 : 0;
     const yearly = Math.abs(pDiff) * 12;
 
+    /* 무보험자(신규 가입): 월 납입료 Before 0 · 기존 가입 상품 0건 · 모든 담보 Before 0 */
+    const isNew = pb === 0 && (data.productsBefore || []).length === 0 &&
+      !data.rows.some((r) => num(r.before) > 0);
+
     /* --- 1쪽 KPI */
-    const kpi =
-      '<div class="kpi">' +
-      '<div class="kcard"><div class="klabel">현재 월 보험료</div>' +
-      '<div class="kval">' + fmt(pb) + '<span class="unit">원</span></div>' +
-      '<div class="knote">기존 가입 그대로</div></div>' +
-      '<div class="karrow">→</div>' +
-      '<div class="kcard"><div class="klabel">리모델링 후</div>' +
-      '<div class="kval">' + fmt(pa) + '<span class="unit">원</span></div>' +
-      '<div class="knote">보장은 늘리고 보험료는 낮춤</div></div>' +
-      '<div class="kcard accent"><div class="klabel">월 절감액</div>' +
-      '<div class="kval ' + (pDiff < 0 ? "down" : pDiff > 0 ? "up" : "") + '">' +
-      (pDiff > 0 ? "+" : pDiff < 0 ? "−" : "") + fmt(Math.abs(pDiff)) +
-      '<span class="unit">원</span></div>' +
-      '<div class="knote">연 ' + fmt(yearly) + "원 · " + (pRate >= 0 ? "+" : "") +
-      pRate.toFixed(1) + "%</div></div>" +
-      "</div>";
+    const kpi = isNew
+      ? '<div class="kpi">' +
+        '<div class="kcard"><div class="klabel">현재 월 보험료</div>' +
+        '<div class="kval">' + fmt(pb) + '<span class="unit">원</span></div>' +
+        '<div class="knote">기존 가입 없음 (무보험)</div></div>' +
+        '<div class="karrow">→</div>' +
+        '<div class="kcard"><div class="klabel">신규 설계 후</div>' +
+        '<div class="kval"' + kpiFs(fmt(pa)) + '>' + fmt(pa) + '<span class="unit">원</span></div>' +
+        '<div class="knote">꼭 필요한 보장 중심 구성</div></div>' +
+        '<div class="kcard accent"><div class="klabel">예상 연 보험료</div>' +
+        '<div class="kval"' + kpiFs(fmt(pa * 12)) + '>' + fmt(pa * 12) + '<span class="unit">원</span></div>' +
+        '<div class="knote">월 ' + fmt(pa) + '원 × 12개월</div></div>' +
+        "</div>"
+      : '<div class="kpi">' +
+        '<div class="kcard"><div class="klabel">현재 월 보험료</div>' +
+        '<div class="kval">' + fmt(pb) + '<span class="unit">원</span></div>' +
+        '<div class="knote">기존 가입 그대로</div></div>' +
+        '<div class="karrow">→</div>' +
+        '<div class="kcard"><div class="klabel">리모델링 후</div>' +
+        '<div class="kval">' + fmt(pa) + '<span class="unit">원</span></div>' +
+        '<div class="knote">보장은 늘리고 보험료는 낮춤</div></div>' +
+        '<div class="kcard accent"><div class="klabel">월 절감액</div>' +
+        '<div class="kval ' + (pDiff < 0 ? "down" : pDiff > 0 ? "up" : "") + '">' +
+        (pDiff > 0 ? "+" : pDiff < 0 ? "−" : "") + fmt(Math.abs(pDiff)) +
+        '<span class="unit">원</span></div>' +
+        '<div class="knote">연 ' + fmt(yearly) + "원 · " + (pRate >= 0 ? "+" : "") +
+        pRate.toFixed(1) + "%</div></div>" +
+        "</div>";
 
     /* --- 1쪽 주요 변화 */
     const cand = [
@@ -214,7 +240,9 @@ window.BJReport = (function () {
       if (!c.b) bullets.push("<b>" + c.label + "</b> " + fmt(c.a) + "만원 <em>신설</em>");
       else bullets.push("<b>" + c.label + "</b> " + fmt(c.b) + "만원 → <em>" + fmt(c.a) + "만원</em>");
     });
-    if (pDiff < 0) {
+    if (isNew) {
+      bullets.push("<b>신규 월 보험료</b> " + fmt(pa) + "원 (연 " + fmt(pa * 12) + "원)");
+    } else if (pDiff < 0) {
       bullets.push("<b>월 보험료</b> " + fmt(pb) + "원 → <em>" + fmt(pa) + "원</em> (월 " +
         fmt(Math.abs(pDiff)) + "원 절감)");
     } else {
@@ -226,7 +254,9 @@ window.BJReport = (function () {
     const newCnt = (data.productsAfter || []).length - kept.length;
     const dropCnt = (data.productsBefore || []).length - kept.length;
     if (newCnt > 0) {
-      bullets.push("<b>신규 계약 " + newCnt + "건</b>은 면책기간(질병 90일·상해 30일)과 알릴의무가 <em>다시 적용</em>됩니다");
+      bullets.push(isNew
+        ? "<b>신규 계약 " + newCnt + "건</b>은 면책기간(질병 90일·상해 30일)과 알릴의무가 <em>적용</em>됩니다"
+        : "<b>신규 계약 " + newCnt + "건</b>은 면책기간(질병 90일·상해 30일)과 알릴의무가 <em>다시 적용</em>됩니다");
     }
     const bulletsHtml = bullets.map(function (b, i) {
       return '<li><span class="num">' + (i + 1) + "</span><div>" + b + "</div></li>";
@@ -255,7 +285,11 @@ window.BJReport = (function () {
         '<th class="r">AFTER</th><th class="r">증감</th></tr></thead><tbody>' + mini.join("") + "</tbody></table>"
       : '<p class="mini-empty">엑셀을 올리거나 Before·AFTER 금액을 채우면 핵심 담보가 여기에 자동으로 정리됩니다.</p>';
 
-    const guide = [
+    const guide = isNew ? [
+      ["2쪽", "3대 질병 · 사망 · 후유장해", "암·뇌·심장 핵심 보장 구성"],
+      ["3쪽", "실손 · 입원 · 수술 특약", "실손·입원일당·수술비 상세 내역"],
+      ["4쪽", "신규 가입 · 알릴의무", "면책기간과 고지 의무를 최종 점검"],
+    ] : [
       ["2쪽", "3대 질병 · 사망 · 후유장해", "암·뇌·심장 보장이 얼마나 늘었는지"],
       ["3쪽", "실손 · 입원 · 수술 특약", "실손·입원일당·수술비를 한 표에서 확인"],
       ["4쪽", "승환 계약 · 알릴의무", "옮길 때 생길 손실과 고지 의무를 점검"],
@@ -273,10 +307,13 @@ window.BJReport = (function () {
       '<div class="p1-right">' +
       '<div class="box tight"><div class="box-t">핵심 담보 한눈에 <span class="tn">단위: 만원</span></div>' +
       miniHtml + "</div>" +
-      '<div class="note-strip"><b>가입 상품</b> 기존 ' + (data.productsBefore || []).length +
-      "건 → 리모델링 후 " + (data.productsAfter || []).length + "건 (유지 " + kept.length +
-      "건 · 신규 " + Math.max(0, newCnt) + "건" +
-      (dropCnt > 0 ? " · 정리 " + dropCnt + "건" : "") + ")</div>" +
+      (isNew
+        ? '<div class="note-strip"><b>가입 상품</b> 신규 ' + (data.productsAfter || []).length +
+          "건 제안 (기존 가입 없음)</div>"
+        : '<div class="note-strip"><b>가입 상품</b> 기존 ' + (data.productsBefore || []).length +
+          "건 → 리모델링 후 " + (data.productsAfter || []).length + "건 (유지 " + kept.length +
+          "건 · 신규 " + Math.max(0, newCnt) + "건" +
+          (dropCnt > 0 ? " · 정리 " + dropCnt + "건" : "") + ")</div>") +
       "</div></div>" +
       '<div class="p1-foot">' + guideHtml + "</div></div>";
 
@@ -314,7 +351,8 @@ window.BJReport = (function () {
       '<div class="col">' + p2Mid + "</div>" +
       '<div class="col">' + table(p2Right, null, true, true) +
       '<div class="tip"><b>3대 질병 보장 점검</b>암·뇌·심장은 <em>진단비</em>와 <em>수술비</em>가 따로 있습니다. ' +
-      "진단비가 0원이면 치료 시작 시점에 목돈이 나오지 않으니, 이번 리모델링에서 가장 먼저 채운 부분입니다.</div>" +
+      "진단비가 0원이면 치료 시작 시점에 목돈이 나오지 않으니, " +
+      (isNew ? "이번 신규 설계" : "이번 리모델링") + "에서 가장 먼저 채운 부분입니다.</div>" +
       "</div></div>";
 
     /* --- 3쪽 */
@@ -352,6 +390,15 @@ window.BJReport = (function () {
       ? commentList.map((c) => "<li>" + esc(c) + "</li>").join("")
       : "<li>핵심 코멘트를 [기본정보·보험료] 탭에 적으면 이 자리에 그대로 인쇄됩니다.</li>";
 
+    const sameStrip = isNew
+      ? '<div class="same-strip"><b>신규 가입 안내</b><span>모든 특약이 이번 신규 설계로 새로 시작됩니다.</span>' +
+        '<div class="same-note">갱신형 특약은 갱신 시점에 보험료가 오를 수 있습니다.</div></div>'
+      : '<div class="same-strip"><b>그대로 유지되는 보장</b><span>' +
+        (sameItems.length ? sameItems.join(" · ") : "변동 없음 (단위: 만원)") + "</span>" +
+        chgOthers.map((x) => '<em>변경: ' + esc(short(x.row.item)) + " " + fmt(x.b) + " → " + fmt(x.a) + "</em>").join("") +
+        '<div class="same-note">위 특약은 기존 계약을 그대로 유지합니다. 갱신형은 갱신 시점에 보험료가 오를 수 있습니다.</div>' +
+        "</div>";
+
     const p3 =
       '<div class="p3-grid">' +
       '<div class="col">' + p3Left + "</div>" +
@@ -362,11 +409,7 @@ window.BJReport = (function () {
       "</div></div>" +
       '<div class="p3-bottom"><div class="box tight"><div class="box-t">상담 코멘트</div>' +
       '<ul class="cmt">' + commentHtml + "</ul></div>" +
-      '<div class="same-strip"><b>그대로 유지되는 보장</b><span>' +
-      (sameItems.length ? sameItems.join(" · ") : "변동 없음 (단위: 만원)") + "</span>" +
-      chgOthers.map((x) => '<em>변경: ' + esc(short(x.row.item)) + " " + fmt(x.b) + " → " + fmt(x.a) + "</em>").join("") +
-      '<div class="same-note">위 특약은 기존 계약을 그대로 유지합니다. 갱신형은 갱신 시점에 보험료가 오를 수 있습니다.</div>' +
-      "</div></div>";
+      sameStrip + "</div></div>";
 
     /* --- 4쪽 */
     const swhRows = (data.swh || []).filter((s) => s.item || s.before || s.after).map(function (s) {
@@ -403,35 +446,71 @@ window.BJReport = (function () {
       return out;
     }).join("");
 
-    const p4 =
-      '<div class="p4-grid"><div>' +
-      '<div class="box-t">① 승환(대체) 계약 비교</div>' +
+    /* swh 배열에 실제 입력값(before/after/note)이 하나도 없으면 빈 승환 비교표 대신 신규 가입 확인 표 */
+    const hasSwhInput = (data.swh || []).some(function (s) {
+      return String(s.before == null ? "" : s.before).trim() !== "" ||
+        String(s.after == null ? "" : s.after).trim() !== "" ||
+        String(s.note == null ? "" : s.note).trim() !== "";
+    });
+    const swhTable =
       '<table class="swh"><thead><tr><th>항목</th><th>기존</th><th>신규</th><th>차이</th></tr></thead>' +
-      "<tbody>" + swhRows + "</tbody></table>" +
+      "<tbody>" + swhRows + "</tbody></table>";
+    const newCheckTable =
+      '<table class="swh"><thead><tr><th>확인 항목</th><th>안내 내용</th><th>기준</th><th>확인</th></tr></thead><tbody>' +
+      '<tr><td class="it">납입기간 · 만기</td><td>납입기간과 만기(보험기간)를 청약서와 같게 확인</td><td>청약서 일치</td><td class="r">☐ 확인</td></tr>' +
+      '<tr><td class="it">면책기간</td><td>질병 90일 · 상해 30일 면책 적용</td><td>90일 / 30일</td><td class="r">☐ 확인</td></tr>' +
+      '<tr><td class="it">알릴의무</td><td>청약서 알릴의무 사항을 사실대로 고지</td><td>고지 의무 준수</td><td class="r">☐ 확인</td></tr>' +
+      "</tbody></table>";
+
+    const signOld =
       '<div class="sign"><div class="sign-t">승환 전 고객 확인</div>' +
       "<p>위 내용(해지환급금 손실 · 면책기간 재적용 · 알릴의무 재적용)을 충분히 설명하고\n고객님의 확인을 받았습니다.</p>" +
-      '<div class="sign-row"><span>확인일자</span><i></i><span>고객 서명</span><i></i></div></div>' +
-      "</div><div>" +
-      '<div class="box-t">② 알릴의무(고지) 체크</div>' +
-      '<table class="hist"><thead><tr><th>No</th><th>질문</th><th>체크</th><th>상세</th></tr></thead>' +
-      "<tbody>" + histRows + "</tbody></table>" +
+      '<div class="sign-row"><span>확인일자</span><i></i><span>고객 서명</span><i></i></div></div>';
+    const signNew =
+      '<div class="sign"><div class="sign-t">가입 전 고객 확인</div>' +
+      "<p>위 내용(면책기간 적용 · 알릴의무 준수)을 충분히 설명하고\n고객님의 확인을 받았습니다.</p>" +
+      '<div class="sign-row"><span>확인일자</span><i></i><span>고객 서명</span><i></i></div></div>';
+
+    const warnOld =
       '<div class="warn"><div class="warn-t">승환 전 반드시 확인하세요</div>' +
       '<div class="warn-3 side">' +
       "<div><b>해지환급금 손실</b><p>기존 계약을 해지하면 낸 보험료보다 환급금이 적을 수 있습니다. 두 계약의 환급금을 숫자로 비교해 설명합니다.</p></div>" +
       "<div><b>면책기간 재적용</b><p>신규 계약은 질병 90일·상해 30일 면책이 처음부터 다시 적용되고, 이 기간에는 보장이 되지 않습니다.</p></div>" +
       "<div><b>알릴의무 재적용</b><p>병력 고지를 다시 해야 하며, 고지 위반 시 보장이 부인되거나 계약이 해지될 수 있습니다.</p></div>" +
-      "</div></div></div></div>";
+      "</div></div>";
+    const warnNew =
+      '<div class="warn"><div class="warn-t">가입 전 반드시 확인하세요</div>' +
+      '<div class="warn-3 side">' +
+      "<div><b>보장 개시와 청약 철회</b><p>첫 회 보험료를 납입한 후 보장이 개시되며, 증권 수령일부터 15일·청약일부터 30일 이내에 청약을 철회할 수 있습니다.</p></div>" +
+      "<div><b>면책기간 적용</b><p>신규 계약은 질병 90일·상해 30일 면책이 적용되며, 이 기간에는 보장이 되지 않습니다.</p></div>" +
+      "<div><b>알릴의무 준수</b><p>병력 고지를 정확히 해야 하며, 고지 위반 시 보장이 부인되거나 계약이 해지될 수 있습니다.</p></div>" +
+      "</div></div>";
+
+    const p4Left = isNew
+      ? '<div class="box-t">① 신규 가입 핵심 안내</div>' +
+        (hasSwhInput ? swhTable : newCheckTable) + signNew
+      : '<div class="box-t">① 승환(대체) 계약 비교</div>' + swhTable + signOld;
+
+    const p4 =
+      '<div class="p4-grid"><div>' + p4Left +
+      "</div><div>" +
+      '<div class="box-t">② 알릴의무(고지) 체크</div>' +
+      '<table class="hist"><thead><tr><th>No</th><th>질문</th><th>체크</th><th>상세</th></tr></thead>' +
+      "<tbody>" + histRows + "</tbody></table>" +
+      (isNew ? warnNew : warnOld) + "</div></div>";
 
     const who = (data.name || "").trim() ? esc(data.name) + " 님" : "고객";
     const sub1 = who + " · 상담일 " + esc(date) + (sample ? " · 가상 샘플 리포트" : "");
     return [
-      page(1, total, "한눈에 보는 보장 리모델링", sub1, p1, date, logo, "p1"),
+      page(1, total, isNew ? "한눈에 보는 신규 보장 설계" : "한눈에 보는 보장 리모델링", sub1, p1, date, logo, "p1"),
       page(2, total, "3대 질병 · 사망 · 후유장해",
-        "같은 담보를 나란히 놓고 전·후를 비교했습니다 (단위: 만원 · ▲ 증가 ▼ 감소)", p2, date, logo, "p2"),
+        isNew ? "신규 설계 담보와 보장 금액을 정리했습니다 (단위: 만원)"
+          : "같은 담보를 나란히 놓고 전·후를 비교했습니다 (단위: 만원 · ▲ 증가 ▼ 감소)", p2, date, logo, "p2"),
       page(3, total, "실손 · 입원 · 수술 특약",
         "매일 쓰는 보장부터 확인합니다 (단위: 만원 · ▲ 증가 ▼ 감소)", p3, date, logo, "p3"),
-      page(4, total, "승환 계약 · 알릴의무",
-        "새 계약으로 옮길 때 손해가 없는지 마지막으로 확인합니다", p4, date, logo, "p4"),
+      page(4, total, isNew ? "신규 가입 · 알릴의무" : "승환 계약 · 알릴의무",
+        isNew ? "새 계약 가입 전 면책기간과 알릴의무를 마지막으로 확인합니다"
+          : "새 계약으로 옮길 때 손해가 없는지 마지막으로 확인합니다", p4, date, logo, "p4"),
     ].join("");
   }
 
